@@ -6,7 +6,7 @@ import {
   findNextAvailablePort,
   findPortConflicts,
   buildHostUrl,
-} from './ports.js';
+} from './ports.js?v=2';
 
 const STORAGE_KEY = 'port-tracker:sites';
 const BASE_PORT_KEY = 'port-tracker:base-port';
