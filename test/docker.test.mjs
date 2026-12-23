@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parseDockerPorts,
   parseDockerPsOutput,
+  parseDockerApiContainers,
   getDockerContainers,
 } from '../docker.mjs';
 
@@ -58,8 +59,60 @@ test('parseDockerPsOutput parses containers with host ports and skips unexposed 
   assert.equal(containers[0].url, 'http://localhost:8080');
 });
 
-test('getDockerContainers returns available:true on success and handles ENOENT', async () => {
-  const ok = await getDockerContainers({
+test('parseDockerApiContainers parses Docker Engine /containers/json output', () => {
+  const apiItems = [
+    {
+      Id: '37418e567122abcdef',
+      Names: ['/keycloak'],
+      Image: 'sha256:ef45306838e54b9c',
+      State: 'running',
+      Status: 'Up 51 minutes',
+      Labels: { 'com.docker.compose.project': 'keycloak' },
+      Ports: [
+        { IP: '0.0.0.0', PrivatePort: 8080, PublicPort: 8080, Type: 'tcp' },
+        { IP: '::', PrivatePort: 8080, PublicPort: 8080, Type: 'tcp' },
+        { IP: '0.0.0.0', PrivatePort: 8081, PublicPort: 8081, Type: 'tcp' },
+        { IP: '', PrivatePort: 8443, Type: 'tcp' },
+      ],
+    },
+    {
+      Id: 'internal123456',
+      Names: ['/internal'],
+      Image: 'worker:latest',
+      State: 'running',
+      Status: 'Up 5 minutes',
+      Labels: {},
+      Ports: [{ IP: '', PrivatePort: 9000, Type: 'tcp' }],
+    },
+  ];
+
+  const containers = parseDockerApiContainers(apiItems);
+  assert.equal(containers.length, 1);
+  assert.equal(containers[0].id, 'docker:37418e567122');
+  assert.equal(containers[0].name, 'keycloak');
+  assert.equal(containers[0].port, 8080);
+  assert.deepEqual(containers[0].extraPorts, [8081]);
+  assert.equal(containers[0].host, 'docker (keycloak)');
+  assert.equal(containers[0].image, 'ef45306838e5');
+});
+
+test('getDockerContainers prefers socket, falls back to CLI, and handles both failing', async () => {
+  let cliCalled = false;
+  const fromSocket = await getDockerContainers({
+    querySocketFn: async () => [{ id: 'docker:1', name: 'sock-app', port: 3000, extraPorts: [] }],
+    execFileFn: async () => {
+      cliCalled = true;
+      return { stdout: '' };
+    },
+  });
+  assert.equal(fromSocket.available, true);
+  assert.equal(fromSocket.containers[0].name, 'sock-app');
+  assert.equal(cliCalled, false);
+
+  const fromCli = await getDockerContainers({
+    querySocketFn: async () => {
+      throw new Error('ENOENT');
+    },
     execFileFn: async () => ({
       stdout: JSON.stringify({
         ID: 'f557071edcfc',
@@ -72,11 +125,13 @@ test('getDockerContainers returns available:true on success and handles ENOENT',
       }),
     }),
   });
-  assert.equal(ok.available, true);
-  assert.equal(ok.containers.length, 1);
-  assert.equal(ok.containers[0].port, 5433);
+  assert.equal(fromCli.available, true);
+  assert.equal(fromCli.containers[0].port, 5433);
 
   const missing = await getDockerContainers({
+    querySocketFn: async () => {
+      throw new Error('EACCES');
+    },
     execFileFn: async () => {
       const err = new Error('spawn docker ENOENT');
       err.code = 'ENOENT';
@@ -85,5 +140,5 @@ test('getDockerContainers returns available:true on success and handles ENOENT',
   });
   assert.equal(missing.available, false);
   assert.deepEqual(missing.containers, []);
-  assert.equal(missing.error, 'Docker CLI not found');
+  assert.match(missing.error, /Docker socket/);
 });

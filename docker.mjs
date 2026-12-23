@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import http from 'node:http';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -88,6 +89,11 @@ function extractComposeProject(labelsString) {
   return '';
 }
 
+function formatImageName(image) {
+  if (!image || typeof image !== 'string') return '';
+  return image.startsWith('sha256:') ? image.slice(7, 19) : image;
+}
+
 /**
  * Parses newline-delimited JSON output from `docker ps --format '{{json .}}'`
  * into normalized site-compatible entries for containers with published host ports.
@@ -116,7 +122,8 @@ export function parseDockerPsOutput(stdout) {
       .map((m) => `${m.hostPort}->${m.containerPort}/${m.protocol}`)
       .join(', ');
 
-    const notesParts = [item.Image, item.Status, mappingSummary].filter(Boolean);
+    const image = formatImageName(item.Image || '');
+    const notesParts = [image, item.Status, mappingSummary].filter(Boolean);
 
     containers.push({
       id: `docker:${item.ID}`,
@@ -128,7 +135,7 @@ export function parseDockerPsOutput(stdout) {
       host,
       url: `http://localhost:${hostPorts[0]}`,
       notes: notesParts.join(' · '),
-      image: item.Image || '',
+      image,
       dockerStatus: item.Status || '',
       mappings,
     });
@@ -138,32 +145,140 @@ export function parseDockerPsOutput(stdout) {
 }
 
 /**
- * Queries running Docker containers and their published host ports.
- * Never throws; returns `{ available: false, containers: [], error }` if Docker is unavailable.
+ * Parses the JSON array returned by Docker Engine API `GET /containers/json`
+ * into the same normalized site-compatible entries.
  */
-export async function getDockerContainers({ execFileFn = execFileAsync } = {}) {
-  const fetchedAt = new Date().toISOString();
-  try {
-    const { stdout } = await execFileFn('docker', ['ps', '--format', '{{json .}}'], {
-      timeout: 5000,
+export function parseDockerApiContainers(items) {
+  if (!Array.isArray(items)) return [];
+
+  const containers = [];
+  for (const item of items) {
+    if (!item || !Array.isArray(item.Ports)) continue;
+
+    const hostPortSet = new Set();
+    const mappingSeen = new Set();
+    const mappings = [];
+
+    for (const p of item.Ports) {
+      const hp = Number(p?.PublicPort);
+      if (!Number.isInteger(hp) || hp < 1 || hp > 65535) continue;
+
+      const cp = String(p.PrivatePort ?? '');
+      const protocol = p.Type || 'tcp';
+      const hostIp = p.IP || '0.0.0.0';
+
+      hostPortSet.add(hp);
+      const key = `${hp}->${cp}/${protocol}`;
+      if (!mappingSeen.has(key)) {
+        mappingSeen.add(key);
+        mappings.push({ hostPort: hp, containerPort: cp, protocol, hostIp });
+      }
+    }
+
+    const hostPorts = [...hostPortSet].sort((a, b) => a - b);
+    if (hostPorts.length === 0) continue;
+
+    const shortId = typeof item.Id === 'string' ? item.Id.slice(0, 12) : '';
+    const rawName = Array.isArray(item.Names) && item.Names[0] ? item.Names[0] : shortId;
+    const name = rawName.replace(/^\/+/, '');
+    const project = item.Labels?.['com.docker.compose.project'] || '';
+    const host = project ? `docker (${project})` : 'docker';
+    const image = formatImageName(item.Image || '');
+    const mappingSummary = mappings
+      .map((m) => `${m.hostPort}->${m.containerPort}/${m.protocol}`)
+      .join(', ');
+    const notesParts = [image, item.Status, mappingSummary].filter(Boolean);
+
+    containers.push({
+      id: `docker:${shortId}`,
+      source: 'docker',
+      name,
+      port: hostPorts[0],
+      extraPorts: hostPorts.slice(1),
+      status: item.State === 'running' ? 'running' : 'stopped',
+      host,
+      url: `http://localhost:${hostPorts[0]}`,
+      notes: notesParts.join(' · '),
+      image,
+      dockerStatus: item.Status || '',
+      mappings,
     });
-    const containers = parseDockerPsOutput(stdout);
+  }
+
+  return containers;
+}
+
+/**
+ * Queries Docker Engine directly over its Unix socket without requiring the `docker` CLI.
+ */
+export function queryDockerSocket(socketPath = '/var/run/docker.sock', timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ socketPath, path: '/containers/json', timeout: timeoutMs }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        if (res.statusCode && res.statusCode >= 400) {
+          reject(new Error(`Docker socket HTTP ${res.statusCode}`));
+          return;
+        }
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          resolve(parseDockerApiContainers(parsed));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error('Docker socket request timed out'));
+    });
+    req.on('error', reject);
+  });
+}
+
+/**
+ * Queries running Docker containers and their published host ports.
+ * Tries the Docker Engine Unix socket first (works in Nixpacks/Docker without CLI),
+ * then falls back to `docker ps`. Never throws.
+ */
+export async function getDockerContainers({
+  socketPath = process.env.DOCKER_SOCKET || '/var/run/docker.sock',
+  querySocketFn = queryDockerSocket,
+  execFileFn = execFileAsync,
+} = {}) {
+  const fetchedAt = new Date().toISOString();
+
+  try {
+    const containers = await querySocketFn(socketPath);
     return {
       available: true,
       containers,
       error: null,
       fetchedAt,
     };
-  } catch (err) {
-    const reason =
-      err?.code === 'ENOENT'
-        ? 'Docker CLI not found'
-        : err?.stderr?.trim() || err?.message || 'Docker daemon unavailable';
-    return {
-      available: false,
-      containers: [],
-      error: reason,
-      fetchedAt,
-    };
+  } catch (socketErr) {
+    try {
+      const { stdout } = await execFileFn('docker', ['ps', '--format', '{{json .}}'], {
+        timeout: 5000,
+      });
+      const containers = parseDockerPsOutput(stdout);
+      return {
+        available: true,
+        containers,
+        error: null,
+        fetchedAt,
+      };
+    } catch (cliErr) {
+      const reason =
+        cliErr?.code === 'ENOENT'
+          ? `Docker socket (${socketPath}) not accessible and Docker CLI not found`
+          : cliErr?.stderr?.trim() || socketErr?.message || cliErr?.message || 'Docker daemon unavailable';
+      return {
+        available: false,
+        containers: [],
+        error: reason,
+        fetchedAt,
+      };
+    }
   }
 }
