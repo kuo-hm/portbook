@@ -5,6 +5,7 @@ import {
   getUsedPortsMap,
   findNextAvailablePort,
   findPortConflicts,
+  buildHostUrl,
 } from './ports.js';
 
 const STORAGE_KEY = 'port-tracker:sites';
@@ -56,6 +57,8 @@ const SAMPLE_SITES = [
 let sites = [];
 let dockerContainers = [];
 let dockerState = { available: false, error: null };
+let defaultDomain = '';
+let urlAutoManaged = false;
 let usingLocalFallback = false;
 let basePort = loadSavedBasePort();
 let editingId = null;
@@ -392,6 +395,20 @@ function applyCurrentSort() {
   for (const row of rows) sitesTbody.appendChild(row);
 }
 
+async function loadConfig() {
+  try {
+    const res = await fetch('/api/config', { cache: 'no-store' });
+    if (res.status === 401) {
+      showLoginView('Session expired. Please sign in again.');
+      return false;
+    }
+    if (!res.ok) return true;
+    const data = await res.json();
+    defaultDomain = typeof data.defaultDomain === 'string' ? data.defaultDomain.trim() : '';
+  } catch {}
+  return true;
+}
+
 async function loadDocker() {
   try {
     const res = await fetch('/api/docker', { cache: 'no-store' });
@@ -622,7 +639,23 @@ function renderTable() {
     // Host cell
     const hostTd = document.createElement('td');
     hostTd.dataset.value = site.host || '';
-    hostTd.textContent = site.host || '—';
+    const hostUrl = buildHostUrl(site.host, site.port, defaultDomain);
+    if (hostUrl) {
+      const hostLink = document.createElement('a');
+      hostLink.className = 'host-link';
+      hostLink.href = hostUrl;
+      hostLink.target = '_blank';
+      hostLink.rel = 'noopener noreferrer';
+      hostLink.title = hostUrl;
+      if (site.host.startsWith('docker') || /:\d+$/.test(site.host.trim())) {
+        hostLink.textContent = site.host;
+      } else {
+        hostLink.textContent = `${site.host}:${site.port}`;
+      }
+      hostTd.appendChild(hostLink);
+    } else {
+      hostTd.textContent = site.host || '—';
+    }
 
     // Actions cell
     const actionsTd = document.createElement('td');
@@ -701,7 +734,7 @@ function updateConflictWarning() {
   portConflictWarning.hidden = false;
 }
 
-function openAddDialog(prefillPort = null) {
+function applyDefaultDomainAndUrl(prefillPort = null) {
   editingId = null;
   resetFormValidation();
   siteDialogTitle.textContent = 'Add Website';
@@ -709,20 +742,40 @@ function openAddDialog(prefillPort = null) {
   if (suggested !== null) {
     sitePortInput.value = String(suggested);
   }
+  if (defaultDomain) {
+    siteHostInput.value = defaultDomain;
+    urlAutoManaged = true;
+    if (suggested !== null) {
+      siteUrlInput.value = buildHostUrl(defaultDomain, suggested, defaultDomain) || '';
+    }
+  } else {
+    urlAutoManaged = false;
+  }
   updateConflictWarning();
+}
+
+function syncAutoUrl() {
+  if (editingId || !urlAutoManaged) return;
+  siteUrlInput.value = buildHostUrl(siteHostInput.value, sitePortInput.value, defaultDomain) || '';
+}
+
+function openAddDialog(prefillPort = null) {
+  applyDefaultDomainAndUrl(prefillPort);
   if (!siteDialog.open) siteDialog.showModal();
 }
 
 function openSaveFromDockerDialog(container) {
   editingId = null;
+  urlAutoManaged = false;
   resetFormValidation();
   siteDialogTitle.textContent = 'Save Docker Container as Website';
   siteNameInput.value = container.name || '';
   sitePortInput.value = String(container.port ?? '');
   siteExtraPortsInput.value = Array.isArray(container.extraPorts) ? container.extraPorts.join(', ') : '';
-  siteUrlInput.value = container.url || '';
+  const containerHost = defaultDomain || container.host || 'docker';
+  siteHostInput.value = containerHost;
+  siteUrlInput.value = buildHostUrl(containerHost, container.port, defaultDomain) || container.url || '';
   siteStatusSelect.value = container.status || 'running';
-  siteHostInput.value = container.host || 'docker';
   siteNotesInput.value = container.notes || '';
   updateConflictWarning();
   siteDialog.showModal();
@@ -730,6 +783,7 @@ function openSaveFromDockerDialog(container) {
 
 function openEditDialog(site) {
   editingId = site.id;
+  urlAutoManaged = false;
   resetFormValidation();
   siteDialogTitle.textContent = 'Edit Website';
   siteNameInput.value = site.name || '';
@@ -751,21 +805,11 @@ function openDeleteDialog(site) {
 
 // Event bindings
 document.getElementById('add-site-btn').addEventListener('click', () => {
-  editingId = null;
-  resetFormValidation();
-  siteDialogTitle.textContent = 'Add Website';
-  const suggested = findNextAvailablePort(getCombinedEntries(), basePort);
-  if (suggested !== null) sitePortInput.value = String(suggested);
-  updateConflictWarning();
+  applyDefaultDomainAndUrl();
 });
 
 document.getElementById('empty-add-btn').addEventListener('click', () => {
-  editingId = null;
-  resetFormValidation();
-  siteDialogTitle.textContent = 'Add Website';
-  const suggested = findNextAvailablePort(getCombinedEntries(), basePort);
-  if (suggested !== null) sitePortInput.value = String(suggested);
-  updateConflictWarning();
+  applyDefaultDomainAndUrl();
 });
 
 deployNextPortBtn.addEventListener('click', () => {
@@ -838,11 +882,23 @@ fillNextPortBtn.addEventListener('click', () => {
     sitePortInput.value = String(next);
     sitePortInput.setCustomValidity('');
     syncAria(sitePortInput);
+    syncAutoUrl();
     updateConflictWarning();
   }
 });
 
-sitePortInput.addEventListener('input', updateConflictWarning);
+sitePortInput.addEventListener('input', () => {
+  syncAutoUrl();
+  updateConflictWarning();
+});
+
+siteHostInput.addEventListener('input', () => {
+  syncAutoUrl();
+});
+
+siteUrlInput.addEventListener('input', () => {
+  urlAutoManaged = false;
+});
 siteExtraPortsInput.addEventListener('input', () => {
   const parsed = parseAdditionalPorts(siteExtraPortsInput.value);
   if (parsed.invalid.length > 0) {
@@ -981,7 +1037,7 @@ loginForm.addEventListener('submit', async (event) => {
     }
     loginPasswordInput.value = '';
     showAppView(true);
-    const [okSites] = await Promise.all([loadSites(), loadDocker()]);
+    const [okSites] = await Promise.all([loadSites(), loadDocker(), loadConfig()]);
     if (okSites) renderAll();
   } catch {
     loginErrorEl.textContent = 'Unable to reach server.';
@@ -1009,14 +1065,14 @@ async function boot() {
         return;
       }
       showAppView(Boolean(status.authEnabled));
-      const [okSites] = await Promise.all([loadSites(), loadDocker()]);
+      const [okSites] = await Promise.all([loadSites(), loadDocker(), loadConfig()]);
       if (okSites) renderAll();
       return;
     }
   } catch {}
 
   showAppView(false);
-  await Promise.all([loadSites(), loadDocker()]);
+  await Promise.all([loadSites(), loadDocker(), loadConfig()]);
   renderAll();
 }
 

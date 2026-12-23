@@ -9,6 +9,7 @@ import {
   getUsedPortsMap,
   findNextAvailablePort,
   findPortConflicts,
+  buildHostUrl,
 } from '../public/ports.js';
 
 test('isValidPort validates integer range 1..65535', () => {
@@ -93,4 +94,16 @@ test('findPortConflicts detects conflicts and ignores excludeId', () => {
 
 test('getSitePorts returns sorted unique ports', () => {
   assert.deepEqual(getSitePorts({ port: 8080, extraPorts: [3000, 8080, 5432] }), [3000, 5432, 8080]);
+});
+
+test('buildHostUrl constructs clickable URLs with port appended', () => {
+  assert.equal(buildHostUrl('185.215.167.70', 3001), 'http://185.215.167.70:3001');
+  assert.equal(buildHostUrl('example.com', 8080), 'http://example.com:8080');
+  assert.equal(buildHostUrl('https://apps.example.com', 8443), 'https://apps.example.com:8443');
+  assert.equal(buildHostUrl('185.215.167.70:3001', 3001), 'http://185.215.167.70:3001');
+  assert.equal(buildHostUrl('docker (keycloak)', 8080, '185.215.167.70'), 'http://185.215.167.70:8080');
+  assert.equal(buildHostUrl('docker', 8080), 'http://localhost:8080');
+  assert.equal(buildHostUrl('', 3000), null);
+  assert.equal(buildHostUrl('my server', 3000), null);
+  assert.equal(buildHostUrl('localhost', 0), null);
 });

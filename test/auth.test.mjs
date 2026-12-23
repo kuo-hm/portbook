@@ -85,6 +85,7 @@ test('HTTP server enforces admin auth on /api/sites and /api/docker', async () =
   const dataFile = path.join(dir, 'sites.json');
   const server = createServer(dataFile, {
     adminPassword: 'test-secret',
+    defaultDomain: '185.215.167.70',
     getDockerFn: async () => ({ available: true, containers: [], error: null }),
   });
 
@@ -102,6 +103,9 @@ test('HTTP server enforces admin auth on /api/sites and /api/docker', async () =
 
     const unauthDocker = await fetch(`${base}/api/docker`);
     assert.equal(unauthDocker.status, 401);
+
+    const unauthConfig = await fetch(`${base}/api/config`);
+    assert.equal(unauthConfig.status, 401);
 
     const badLogin = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
@@ -136,6 +140,12 @@ test('HTTP server enforces admin auth on /api/sites and /api/docker', async () =
       headers: { Cookie: cookiePair },
     });
     assert.equal(authDocker.status, 200);
+
+    const authConfig = await fetch(`${base}/api/config`, {
+      headers: { Cookie: cookiePair },
+    });
+    assert.equal(authConfig.status, 200);
+    assert.deepEqual(await authConfig.json(), { defaultDomain: '185.215.167.70' });
 
     const logoutRes = await fetch(`${base}/api/auth/logout`, {
       method: 'POST',

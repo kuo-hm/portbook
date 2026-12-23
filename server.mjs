@@ -100,6 +100,7 @@ async function serveStatic(res, reqPath) {
 export function createServer(dataFile = DEFAULT_DATA_FILE, options = {}) {
   const getDockerFn = options.getDockerFn ?? getDockerContainers;
   const auth = createAuthManager({ adminPassword: options.adminPassword || '' });
+  const defaultDomain = typeof options.defaultDomain === 'string' ? options.defaultDomain.trim() : '';
 
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
@@ -160,6 +161,19 @@ export function createServer(dataFile = DEFAULT_DATA_FILE, options = {}) {
         'Set-Cookie': auth.buildClearCookie(),
       });
       res.end(body);
+      return;
+    }
+
+    if (url.pathname === '/api/config') {
+      if (req.method !== 'GET') {
+        sendJson(res, 405, { error: 'Method not allowed' });
+        return;
+      }
+      if (!auth.isAuthenticated(req)) {
+        sendJson(res, 401, { error: 'Authentication required' });
+        return;
+      }
+      sendJson(res, 200, { defaultDomain });
       return;
     }
 
@@ -228,7 +242,8 @@ if (isMain) {
   const port = Number(process.env.PORT) || 4173;
   const host = process.env.HOST || '127.0.0.1';
   const adminPassword = process.env.ADMIN_PASSWORD || '';
-  const server = createServer(DEFAULT_DATA_FILE, { adminPassword });
+  const defaultDomain = (process.env.DEFAULT_DOMAIN || '').trim();
+  const server = createServer(DEFAULT_DATA_FILE, { adminPassword, defaultDomain });
   server.listen(port, host, () => {
     console.log(`PortBook running at http://${host}:${port} (auth: ${adminPassword ? 'enabled' : 'disabled'})`);
   });

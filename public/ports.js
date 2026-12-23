@@ -114,3 +114,36 @@ export function findPortConflicts(sites, ports, excludeId = null) {
 
   return conflicts;
 }
+
+/**
+ * Builds a clickable HTTP/HTTPS URL from a host and port.
+ * Resolves `docker` / `docker (<project>)` hosts to `defaultDomain` (or `localhost`).
+ */
+export function buildHostUrl(host, port, defaultDomain = '') {
+  if (!host || typeof host !== 'string' || !isValidPort(port)) return null;
+
+  let target = host.trim();
+  if (!target) return null;
+
+  if (target === 'docker' || target.startsWith('docker (')) {
+    target = (defaultDomain && String(defaultDomain).trim()) || 'localhost';
+  }
+
+  if (/\s/.test(target)) return null;
+
+  if (/^https?:\/\//i.test(target)) {
+    try {
+      const url = new URL(target);
+      if (!url.port) url.port = String(port);
+      return url.toString().replace(/\/+$/, '');
+    } catch {
+      return null;
+    }
+  }
+
+  target = target.replace(/\/+$/, '');
+  if (/:\d+$/.test(target)) {
+    return `http://${target}`;
+  }
+  return `http://${target}:${port}`;
+}
