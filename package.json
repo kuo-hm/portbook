@@ -1,0 +1,10 @@
+{
+  "name": "port-tracker",
+  "version": "1.0.0",
+  "description": "Simple web app to track deployed websites and occupied ports",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

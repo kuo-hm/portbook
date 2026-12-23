@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem('color-scheme') ?? 'light dark';
+    } catch {}
+  </script>
+  <title>PortBook — Website &amp; Port Tracker</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <section id="auth-view" class="auth-view" aria-labelledby="auth-title" hidden>
+    <div class="card auth-card">
+      <div class="auth-brand">
+        <div class="brand-mark" aria-hidden="true">:</div>
+        <div>
+          <h1 id="auth-title">PortBook</h1>
+          <p class="subtitle">Sign in with your admin password to manage websites &amp; ports.</p>
+        </div>
+      </div>
+      <form id="login-form" class="auth-form">
+        <div class="field">
+          <label for="login-password">Admin Password</label>
+          <input
+            type="password"
+            id="login-password"
+            name="password"
+            autocomplete="current-password"
+            required
+          >
+        </div>
+        <div id="login-error" class="login-error" role="alert" hidden></div>
+        <button type="submit" id="login-submit-btn" class="btn btn-primary auth-submit">Sign In</button>
+      </form>
+    </div>
+  </section>
+
+  <div id="app-shell" class="app-shell" hidden>
+    <header class="top-bar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">:</div>
+        <div>
+          <h1>PortBook</h1>
+          <p class="subtitle">Track deployed websites, used ports, and your next free port.</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" id="theme-toggle" class="btn btn-ghost" aria-label="Toggle color theme">
+          <span class="theme-option theme-to-dark">Dark</span>
+          <span class="theme-option theme-to-light">Light</span>
+        </button>
+        <button type="button" id="refresh-docker-btn" class="btn btn-secondary" title="Refresh live Docker container ports">
+          Refresh Docker <span id="docker-status-badge" class="docker-badge">...</span>
+        </button>
+        <button type="button" id="export-btn" class="btn btn-secondary">Export</button>
+        <button type="button" id="import-btn" class="btn btn-secondary">Import</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+        <button type="button" id="add-site-btn" class="btn btn-primary" command="show-modal" commandfor="site-dialog">
+          + Add Website
+        </button>
+        <button type="button" id="logout-btn" class="btn btn-ghost" hidden>Log out</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <section class="hero-grid" aria-label="Port availability overview">
+        <div class="card next-port-card">
+          <div class="next-port-header">
+            <div>
+              <span class="eyebrow">Next Available Port</span>
+              <div class="next-port-value-row">
+                <output id="next-port-value" class="next-port-number">3000</output>
+                <span id="next-port-note" class="next-port-note">Free from 3000</span>
+              </div>
+            </div>
+            <div class="next-port-actions">
+              <button type="button" id="copy-next-port-btn" class="btn btn-secondary">Copy Port</button>
+              <button type="button" id="deploy-next-port-btn" class="btn btn-primary">Deploy on :3000</button>
+            </div>
+          </div>
+
+          <div class="base-port-controls">
+            <span class="control-label">Search from:</span>
+            <div class="preset-group" role="group" aria-label="Base port presets">
+              <button type="button" class="chip preset-btn is-active" data-base-port="3000">3000</button>
+              <button type="button" class="chip preset-btn" data-base-port="4000">4000</button>
+              <button type="button" class="chip preset-btn" data-base-port="5000">5000</button>
+              <button type="button" class="chip preset-btn" data-base-port="8000">8000</button>
+              <button type="button" class="chip preset-btn" data-base-port="8080">8080</button>
+            </div>
+            <label class="custom-base-label" for="base-port-input">
+              <span class="visually-hidden">Custom start port</span>
+              <input
+                type="number"
+                id="base-port-input"
+                min="1"
+                max="65535"
+                value="3000"
+                class="base-port-input"
+                aria-label="Custom start port"
+              >
+            </label>
+          </div>
+        </div>
+
+        <div class="card stats-card">
+          <div class="stat-pair">
+            <div class="stat-item">
+              <span class="stat-label">Websites</span>
+              <strong id="stat-sites-count" class="stat-value">0</strong>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">Ports Used</span>
+              <strong id="stat-ports-count" class="stat-value">0</strong>
+            </div>
+          </div>
+          <div class="used-ports-section">
+            <div class="used-ports-header">
+              <span class="stat-label">Occupied Ports</span>
+              <button type="button" id="clear-port-filter-btn" class="link-btn" hidden>Show all</button>
+            </div>
+            <div id="used-ports-strip" class="used-ports-strip" aria-label="Occupied ports list">
+              <span class="muted-text">No ports assigned yet.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card table-card" aria-label="Tracked websites">
+        <div class="toolbar">
+          <div class="search-box">
+            <label for="search-input" class="visually-hidden">Search websites or ports</label>
+            <input
+              type="search"
+              id="search-input"
+              placeholder="Search by website, port, host, URL, or notes..."
+              autocomplete="off"
+            >
+          </div>
+          <div class="filter-box">
+            <label for="source-filter" class="filter-label">Source</label>
+            <select id="source-filter">
+              <option value="all">All</option>
+              <option value="manual">Saved Sites</option>
+              <option value="docker">Docker</option>
+            </select>
+            <label for="status-filter" class="filter-label">Status</label>
+            <select id="status-filter">
+              <option value="all">All</option>
+              <option value="running">Running</option>
+              <option value="stopped">Stopped</option>
+              <option value="planned">Planned</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="storage-banner" class="info-banner" hidden></div>
+
+        <div id="empty-state" class="empty-state" hidden>
+          <h2>No websites tracked yet</h2>
+          <p>Add your first deployed site or service to track its ports and find your next free port automatically.</p>
+          <div class="empty-actions">
+            <button type="button" id="empty-add-btn" class="btn btn-primary" command="show-modal" commandfor="site-dialog">
+              Add your first website
+            </button>
+            <button type="button" id="load-sample-btn" class="btn btn-secondary">
+              Load sample data
+            </button>
+          </div>
+        </div>
+
+        <div id="no-results-state" class="empty-state" hidden>
+          <h2>No matching websites</h2>
+          <p>Try clearing your search or status filter.</p>
+          <button type="button" id="reset-filters-btn" class="btn btn-secondary">Clear filters</button>
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="sites-table-caption" class="table-wrapper" id="table-wrapper">
+          <table id="sites-table">
+            <caption id="sites-table-caption" class="visually-hidden">Tracked websites and used ports</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-type="text">
+                  <button type="button" commandfor="sites-table" command="--sort" aria-description="Sortable">
+                    Website <span class="sort-indicator" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col" data-type="number" aria-sort="ascending">
+                  <button type="button" commandfor="sites-table" command="--sort" aria-description="Sortable">
+                    Port <span class="sort-indicator" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col" data-type="text">
+                  <button type="button" commandfor="sites-table" command="--sort" aria-description="Sortable">
+                    Status <span class="sort-indicator" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col" data-type="text">
+                  <button type="button" commandfor="sites-table" command="--sort" aria-description="Sortable">
+                    Host <span class="sort-indicator" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="sites-tbody"></tbody>
+          </table>
+        </div>
+        <div role="status" class="visually-hidden" id="sort-status"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Add / Edit Website Modal -->
+  <dialog id="site-dialog" closedby="any" aria-labelledby="site-dialog-title">
+    <form id="site-form" novalidate>
+      <div class="dialog-header">
+        <h1 id="site-dialog-title">Add Website</h1>
+        <button type="button" class="icon-close-btn" command="close" commandfor="site-dialog" aria-label="Close dialog">
+          &times;
+        </button>
+      </div>
+
+      <div class="dialog-body">
+        <div class="field">
+          <label for="site-name">Website Name <span aria-hidden="true">*</span></label>
+          <span id="site-name-hint" class="hint">A short name for your app or service (e.g. Portfolio, Admin API).</span>
+          <input
+            type="text"
+            id="site-name"
+            name="name"
+            required
+            autofocus
+            aria-describedby="site-name-hint"
+            data-error="site-name-error"
+            placeholder="My Web App"
+          >
+          <div id="site-name-error" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Please enter a website name.
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="site-port">Primary Port <span aria-hidden="true">*</span></label>
+            <span id="site-port-hint" class="hint">TCP port between 1 and 65535.</span>
+            <div class="port-input-group">
+              <input
+                type="number"
+                id="site-port"
+                name="port"
+                min="1"
+                max="65535"
+                step="1"
+                required
+                aria-describedby="site-port-hint"
+                data-error="site-port-error"
+                placeholder="3000"
+              >
+              <button type="button" id="fill-next-port-btn" class="btn btn-secondary">Next Free</button>
+            </div>
+            <div id="site-port-error" class="error-msg">
+              <span role="img" aria-label="Error">!</span> Enter a valid port number from 1 to 65535.
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="site-status">Status</label>
+            <span id="site-status-hint" class="hint">Current deployment state.</span>
+            <select id="site-status" name="status" aria-describedby="site-status-hint">
+              <option value="running">Running</option>
+              <option value="stopped">Stopped</option>
+              <option value="planned">Planned</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="port-conflict-warning" class="conflict-warning" role="alert" hidden></div>
+
+        <div class="field">
+          <label for="site-extra-ports">Additional Ports</label>
+          <span id="site-extra-ports-hint" class="hint">Optional comma-separated ports used by this app (e.g. 5432, 6379 for DB/Redis).</span>
+          <input
+            type="text"
+            id="site-extra-ports"
+            name="extraPorts"
+            aria-describedby="site-extra-ports-hint"
+            data-error="site-extra-ports-error"
+            placeholder="5432, 6379"
+          >
+          <div id="site-extra-ports-error" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Enter valid port numbers (1–65535) separated by commas.
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="site-url">URL</label>
+            <span id="site-url-hint" class="hint">Optional link (include http:// or https://).</span>
+            <input
+              type="url"
+              id="site-url"
+              name="url"
+              aria-describedby="site-url-hint"
+              data-error="site-url-error"
+              placeholder="https://example.com"
+            >
+            <div id="site-url-error" class="error-msg">
+              <span role="img" aria-label="Error">!</span> Enter a valid URL starting with http:// or https://.
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="site-host">Host / Environment</label>
+            <span id="site-host-hint" class="hint">Server or machine name.</span>
+            <input
+              type="text"
+              id="site-host"
+              name="host"
+              aria-describedby="site-host-hint"
+              placeholder="localhost"
+            >
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="site-notes">Notes</label>
+          <span id="site-notes-hint" class="hint">Optional stack, reverse proxy, or deploy notes.</span>
+          <textarea
+            id="site-notes"
+            name="notes"
+            rows="2"
+            aria-describedby="site-notes-hint"
+            placeholder="Node + Nginx reverse proxy..."
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-secondary" command="close" commandfor="site-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="save-site-btn">Save Website</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Delete Confirmation Modal -->
+  <dialog id="delete-dialog" closedby="any" aria-labelledby="delete-dialog-title">
+    <div class="dialog-header">
+      <h1 id="delete-dialog-title">Delete website?</h1>
+    </div>
+    <p id="delete-dialog-message" class="delete-message">
+      Are you sure you want to remove this website and free its ports?
+    </p>
+    <form method="dialog" class="dialog-footer">
+      <button value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+      <button value="delete" class="btn btn-danger">Delete</button>
+    </form>
+  </dialog>
+</body>
+</html>

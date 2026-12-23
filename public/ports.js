@@ -1,0 +1,116 @@
+export const MIN_PORT = 1;
+export const MAX_PORT = 65535;
+
+/**
+ * Checks whether a value is a valid TCP/UDP port integer (1..65535).
+ */
+export function isValidPort(value) {
+  if (typeof value === 'string') {
+    if (!/^\d+$/.test(value.trim())) return false;
+    value = Number(value.trim());
+  }
+  return Number.isInteger(value) && value >= MIN_PORT && value <= MAX_PORT;
+}
+
+/**
+ * Parses a comma- or whitespace-separated list of additional ports.
+ * Returns deduplicated valid ports and any invalid tokens.
+ */
+export function parseAdditionalPorts(raw) {
+  if (!raw || !String(raw).trim()) {
+    return { ports: [], invalid: [] };
+  }
+
+  const tokens = String(raw)
+    .split(/[\s,]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const seen = new Set();
+  const ports = [];
+  const invalid = [];
+
+  for (const token of tokens) {
+    if (isValidPort(token)) {
+      const num = Number(token);
+      if (!seen.has(num)) {
+        seen.add(num);
+        ports.push(num);
+      }
+    } else {
+      invalid.push(token);
+    }
+  }
+
+  return { ports, invalid };
+}
+
+/**
+ * Returns a sorted, deduplicated list of all valid ports belonging to a site.
+ */
+export function getSitePorts(site) {
+  const set = new Set();
+  if (site && isValidPort(site.port)) {
+    set.add(Number(site.port));
+  }
+  if (site && Array.isArray(site.extraPorts)) {
+    for (const p of site.extraPorts) {
+      if (isValidPort(p)) set.add(Number(p));
+    }
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+/**
+ * Builds a Map<number, Array<site>> of every occupied port to the site(s) using it.
+ */
+export function getUsedPortsMap(sites, excludeId = null) {
+  const map = new Map();
+  for (const site of sites) {
+    if (excludeId && site.id === excludeId) continue;
+    for (const port of getSitePorts(site)) {
+      let list = map.get(port);
+      if (!list) {
+        list = [];
+        map.set(port, list);
+      }
+      list.push(site);
+    }
+  }
+  return map;
+}
+
+/**
+ * Finds the lowest unoccupied port >= startPort (clamped to MIN_PORT..MAX_PORT).
+ * Returns null if every port up to MAX_PORT is occupied.
+ */
+export function findNextAvailablePort(sites, startPort = 3000) {
+  const used = getUsedPortsMap(sites);
+  const start = isValidPort(startPort) ? Number(startPort) : MIN_PORT;
+  for (let port = start; port <= MAX_PORT; port++) {
+    if (!used.has(port)) return port;
+  }
+  return null;
+}
+
+/**
+ * Finds any ports in the given list that are already occupied by other sites.
+ */
+export function findPortConflicts(sites, ports, excludeId = null) {
+  const used = getUsedPortsMap(sites, excludeId);
+  const conflicts = [];
+  const checked = new Set();
+
+  for (const rawPort of ports) {
+    if (!isValidPort(rawPort)) continue;
+    const port = Number(rawPort);
+    if (checked.has(port)) continue;
+    checked.add(port);
+    const occupying = used.get(port);
+    if (occupying && occupying.length > 0) {
+      conflicts.push({ port, sites: occupying });
+    }
+  }
+
+  return conflicts;
+}
