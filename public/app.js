@@ -6,7 +6,8 @@ import {
   findNextAvailablePort,
   findPortConflicts,
   buildHostUrl,
-} from './ports.js?v=2';
+  parseTags,
+} from './ports.js?v=3';
 
 const STORAGE_KEY = 'port-tracker:sites';
 const BASE_PORT_KEY = 'port-tracker:base-port';
@@ -64,7 +65,9 @@ let usingLocalFallback = false;
 let basePort = loadSavedBasePort();
 let editingId = null;
 let pendingDeleteId = null;
+let deleteMode = null;
 let activePortFilter = null;
+const selectedIds = new Set();
 
 // DOM references
 const authView = document.getElementById('auth-view');
@@ -88,7 +91,13 @@ const clearPortFilterBtn = document.getElementById('clear-port-filter-btn');
 
 const searchInput = document.getElementById('search-input');
 const sourceFilter = document.getElementById('source-filter');
+const tagFilter = document.getElementById('tag-filter');
 const statusFilter = document.getElementById('status-filter');
+const bulkBar = document.getElementById('bulk-bar');
+const selectedCountEl = document.getElementById('selected-count');
+const deleteSelectedBtn = document.getElementById('delete-selected-btn');
+const deleteAllBtn = document.getElementById('delete-all-btn');
+const selectAllCheckbox = document.getElementById('select-all-checkbox');
 const refreshDockerBtn = document.getElementById('refresh-docker-btn');
 const dockerStatusBadge = document.getElementById('docker-status-badge');
 const storageBanner = document.getElementById('storage-banner');
@@ -107,6 +116,8 @@ const sitePortInput = document.getElementById('site-port');
 const siteExtraPortsInput = document.getElementById('site-extra-ports');
 const siteUrlInput = document.getElementById('site-url');
 const siteStatusSelect = document.getElementById('site-status');
+const siteTagsInput = document.getElementById('site-tags');
+const existingTagsSuggestionsEl = document.getElementById('existing-tags-suggestions');
 const siteNotesInput = document.getElementById('site-notes');
 const fillNextPortBtn = document.getElementById('fill-next-port-btn');
 const portConflictWarning = document.getElementById('port-conflict-warning');
@@ -504,15 +515,55 @@ function renderOverview() {
   }
 }
 
+function getAllTags() {
+  const seen = new Map();
+  for (const site of sites) {
+    for (const tag of parseTags(site.tags || [])) {
+      const key = tag.toLowerCase();
+      if (!seen.has(key)) seen.set(key, tag);
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+function renderTagFilter() {
+  const previous = tagFilter.value;
+  const tags = getAllTags();
+  tagFilter.replaceChildren();
+
+  const allOpt = document.createElement('option');
+  allOpt.value = 'all';
+  allOpt.textContent = 'All tags';
+  tagFilter.appendChild(allOpt);
+
+  for (const tag of tags) {
+    const opt = document.createElement('option');
+    opt.value = tag.toLowerCase();
+    opt.textContent = tag;
+    tagFilter.appendChild(opt);
+  }
+
+  if (previous !== 'all' && tags.some((t) => t.toLowerCase() === previous)) {
+    tagFilter.value = previous;
+  } else {
+    tagFilter.value = 'all';
+  }
+}
+
 function getFilteredSites() {
   const query = searchInput.value.trim().toLowerCase();
   const status = statusFilter.value;
   const source = sourceFilter.value;
+  const tag = tagFilter.value;
 
   return getCombinedEntries().filter((site) => {
     const entrySource = site.source === 'docker' ? 'docker' : 'manual';
     if (source !== 'all' && entrySource !== source) return false;
     if (status !== 'all' && (site.status || 'running') !== status) return false;
+    if (tag !== 'all') {
+      const siteTags = parseTags(site.tags || []).map((t) => t.toLowerCase());
+      if (!siteTags.includes(tag)) return false;
+    }
     if (activePortFilter !== null && !getSitePorts(site).includes(activePortFilter)) {
       return false;
     }
@@ -524,6 +575,7 @@ function getFilteredSites() {
       site.host,
       site.notes,
       site.status,
+      ...parseTags(site.tags || []),
       ...getSitePorts(site).map(String),
     ]
       .filter(Boolean)
@@ -534,12 +586,38 @@ function getFilteredSites() {
   });
 }
 
+function updateBulkControls(visibleSavedSites = []) {
+  const validIds = new Set(sites.map((s) => s.id));
+  for (const id of [...selectedIds]) {
+    if (!validIds.has(id)) selectedIds.delete(id);
+  }
+
+  bulkBar.hidden = sites.length === 0;
+  selectedCountEl.textContent = `${selectedIds.size} selected`;
+  deleteSelectedBtn.hidden = selectedIds.size === 0;
+  deleteAllBtn.disabled = sites.length === 0;
+
+  if (visibleSavedSites.length === 0) {
+    selectAllCheckbox.checked = false;
+    selectAllCheckbox.indeterminate = false;
+    selectAllCheckbox.disabled = true;
+    return;
+  }
+
+  selectAllCheckbox.disabled = false;
+  const selectedVisible = visibleSavedSites.filter((s) => selectedIds.has(s.id)).length;
+  selectAllCheckbox.checked = selectedVisible === visibleSavedSites.length;
+  selectAllCheckbox.indeterminate = selectedVisible > 0 && selectedVisible < visibleSavedSites.length;
+}
+
 function renderTable() {
   const combined = getCombinedEntries();
   const usedMap = getUsedPortsMap(combined);
   const filtered = getFilteredSites();
+  const visibleSaved = filtered.filter((s) => s.source !== 'docker');
 
   sitesTbody.replaceChildren();
+  updateBulkControls(visibleSaved);
 
   if (combined.length === 0) {
     emptyState.hidden = false;
@@ -563,6 +641,23 @@ function renderTable() {
     const tr = document.createElement('tr');
     tr.dataset.id = site.id;
     if (activePortFilter !== null) tr.classList.add('is-highlighted');
+
+    // Select cell
+    const selectTd = document.createElement('td');
+    selectTd.className = 'select-col';
+    if (site.source !== 'docker') {
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'row-checkbox';
+      cb.checked = selectedIds.has(site.id);
+      cb.setAttribute('aria-label', `Select ${site.name || 'website'}`);
+      cb.addEventListener('change', () => {
+        if (cb.checked) selectedIds.add(site.id);
+        else selectedIds.delete(site.id);
+        updateBulkControls(visibleSaved);
+      });
+      selectTd.appendChild(cb);
+    }
 
     // Website cell
     const nameTd = document.createElement('td');
@@ -594,6 +689,26 @@ function renderTable() {
       link.rel = 'noopener noreferrer';
       link.textContent = redirectUrl;
       nameTd.appendChild(link);
+    }
+
+    const siteTags = parseTags(site.tags || []);
+    if (siteTags.length > 0) {
+      const tagList = document.createElement('div');
+      tagList.className = 'tag-list';
+      for (const t of siteTags) {
+        const tagBtn = document.createElement('button');
+        tagBtn.type = 'button';
+        tagBtn.className = 'tag-chip';
+        if (tagFilter.value === t.toLowerCase()) tagBtn.classList.add('is-active');
+        tagBtn.textContent = t;
+        tagBtn.title = `Filter by tag: ${t}`;
+        tagBtn.addEventListener('click', () => {
+          tagFilter.value = tagFilter.value === t.toLowerCase() ? 'all' : t.toLowerCase();
+          renderTable();
+        });
+        tagList.appendChild(tagBtn);
+      }
+      nameTd.appendChild(tagList);
     }
 
     if (site.notes) {
@@ -691,7 +806,7 @@ function renderTable() {
     }
     actionsTd.appendChild(actionsWrap);
 
-    tr.append(nameTd, portTd, statusTd, hostTd, actionsTd);
+    tr.append(selectTd, nameTd, portTd, statusTd, hostTd, actionsTd);
     sitesTbody.appendChild(tr);
   }
 
@@ -699,6 +814,7 @@ function renderTable() {
 }
 
 function renderAll() {
+  renderTagFilter();
   renderOverview();
   renderTable();
 }
@@ -737,6 +853,35 @@ function updateConflictWarning() {
   portConflictWarning.hidden = false;
 }
 
+function renderTagSuggestions() {
+  const allTags = getAllTags();
+  existingTagsSuggestionsEl.replaceChildren();
+  if (allTags.length === 0) {
+    existingTagsSuggestionsEl.hidden = true;
+    return;
+  }
+
+  existingTagsSuggestionsEl.hidden = false;
+  const activeLower = new Set(parseTags(siteTagsInput.value).map((t) => t.toLowerCase()));
+
+  for (const tag of allTags) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'tag-suggestion-chip';
+    if (activeLower.has(tag.toLowerCase())) chip.classList.add('is-selected');
+    chip.textContent = `+ ${tag}`;
+    chip.addEventListener('click', () => {
+      const current = parseTags(siteTagsInput.value);
+      const idx = current.findIndex((t) => t.toLowerCase() === tag.toLowerCase());
+      if (idx >= 0) current.splice(idx, 1);
+      else current.push(tag);
+      siteTagsInput.value = current.join(', ');
+      renderTagSuggestions();
+    });
+    existingTagsSuggestionsEl.appendChild(chip);
+  }
+}
+
 function applyDefaultDomainAndUrl(prefillPort = null) {
   editingId = null;
   editingHost = defaultDomain;
@@ -747,6 +892,7 @@ function applyDefaultDomainAndUrl(prefillPort = null) {
   if (suggested !== null) {
     sitePortInput.value = String(suggested);
   }
+  renderTagSuggestions();
   updateConflictWarning();
 }
 
@@ -766,7 +912,9 @@ function openSaveFromDockerDialog(container) {
   siteExtraPortsInput.value = Array.isArray(container.extraPorts) ? container.extraPorts.join(', ') : '';
   siteUrlInput.value = '';
   siteStatusSelect.value = container.status || 'running';
+  siteTagsInput.value = 'docker';
   siteNotesInput.value = container.notes || '';
+  renderTagSuggestions();
   updateConflictWarning();
   siteDialog.showModal();
 }
@@ -782,14 +930,33 @@ function openEditDialog(site) {
   siteExtraPortsInput.value = Array.isArray(site.extraPorts) ? site.extraPorts.join(', ') : '';
   siteUrlInput.value = site.url || '';
   siteStatusSelect.value = site.status || 'running';
+  siteTagsInput.value = parseTags(site.tags || []).join(', ');
   siteNotesInput.value = site.notes || '';
+  renderTagSuggestions();
   updateConflictWarning();
   siteDialog.showModal();
 }
 
 function openDeleteDialog(site) {
+  deleteMode = 'single';
   pendingDeleteId = site.id;
   deleteDialogMessage.textContent = `Remove "${site.name}" (port ${site.port}) from your tracker?`;
+  deleteDialog.showModal();
+}
+
+function openDeleteSelectedDialog() {
+  if (selectedIds.size === 0) return;
+  deleteMode = 'selected';
+  pendingDeleteId = null;
+  deleteDialogMessage.textContent = `Remove ${selectedIds.size} selected website(s) from your tracker?`;
+  deleteDialog.showModal();
+}
+
+function openDeleteAllDialog() {
+  if (sites.length === 0) return;
+  deleteMode = 'all';
+  pendingDeleteId = null;
+  deleteDialogMessage.textContent = `Remove all ${sites.length} saved website(s) from your tracker? This cannot be undone.`;
   deleteDialog.showModal();
 }
 
@@ -843,7 +1010,21 @@ clearPortFilterBtn.addEventListener('click', () => {
 
 searchInput.addEventListener('input', () => renderTable());
 sourceFilter.addEventListener('change', () => renderTable());
+tagFilter.addEventListener('change', () => renderTable());
 statusFilter.addEventListener('change', () => renderTable());
+
+selectAllCheckbox.addEventListener('change', () => {
+  const visibleSaved = getFilteredSites().filter((s) => s.source !== 'docker');
+  for (const s of visibleSaved) {
+    if (selectAllCheckbox.checked) selectedIds.add(s.id);
+    else selectedIds.delete(s.id);
+  }
+  renderTable();
+});
+
+deleteSelectedBtn.addEventListener('click', openDeleteSelectedDialog);
+deleteAllBtn.addEventListener('click', openDeleteAllDialog);
+siteTagsInput.addEventListener('input', renderTagSuggestions);
 
 refreshDockerBtn.addEventListener('click', async () => {
   refreshDockerBtn.disabled = true;
@@ -855,6 +1036,7 @@ refreshDockerBtn.addEventListener('click', async () => {
 document.getElementById('reset-filters-btn').addEventListener('click', () => {
   searchInput.value = '';
   sourceFilter.value = 'all';
+  tagFilter.value = 'all';
   statusFilter.value = 'all';
   activePortFilter = null;
   renderAll();
@@ -920,6 +1102,7 @@ siteForm.addEventListener('submit', async (event) => {
     url: siteUrlInput.value.trim(),
     status: siteStatusSelect.value,
     host: editingId ? (editingHost || defaultDomain) : defaultDomain,
+    tags: parseTags(siteTagsInput.value),
     notes: siteNotesInput.value.trim(),
   };
 
@@ -942,8 +1125,20 @@ siteDialog.addEventListener('close', () => {
 deleteDialog.addEventListener('close', async () => {
   const action = deleteDialog.returnValue;
   deleteDialog.returnValue = '';
-  if (action === 'delete' && pendingDeleteId) {
-    sites = sites.filter((s) => s.id !== pendingDeleteId);
+  const mode = deleteMode;
+  deleteMode = null;
+
+  if (action === 'delete') {
+    if (mode === 'single' && pendingDeleteId) {
+      sites = sites.filter((s) => s.id !== pendingDeleteId);
+      selectedIds.delete(pendingDeleteId);
+    } else if (mode === 'selected') {
+      sites = sites.filter((s) => !selectedIds.has(s.id));
+      selectedIds.clear();
+    } else if (mode === 'all') {
+      sites = [];
+      selectedIds.clear();
+    }
     pendingDeleteId = null;
     await persistSites();
     renderAll();
@@ -986,6 +1181,7 @@ importFileInput.addEventListener('change', async () => {
         url: typeof item.url === 'string' ? item.url.trim() : '',
         status: ['running', 'stopped', 'planned'].includes(item.status) ? item.status : 'running',
         host: typeof item.host === 'string' ? item.host.trim() : '',
+        tags: parseTags(item.tags || []),
         notes: typeof item.notes === 'string' ? item.notes.trim() : '',
       }));
     await persistSites();

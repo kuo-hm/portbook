@@ -10,6 +10,7 @@ import {
   findNextAvailablePort,
   findPortConflicts,
   buildHostUrl,
+  parseTags,
 } from '../public/ports.js';
 
 test('isValidPort validates integer range 1..65535', () => {
@@ -106,4 +107,11 @@ test('buildHostUrl constructs clickable URLs with port appended', () => {
   assert.equal(buildHostUrl('', 3000), null);
   assert.equal(buildHostUrl('my server', 3000), null);
   assert.equal(buildHostUrl('localhost', 0), null);
+});
+
+test('parseTags trims, drops empties, and deduplicates case-insensitively', () => {
+  assert.deepEqual(parseTags(''), []);
+  assert.deepEqual(parseTags(' frontend, API , frontend , , Prod '), ['frontend', 'API', 'Prod']);
+  assert.deepEqual(parseTags(['db', ' DB ', '', 'cache']), ['db', 'cache']);
+  assert.deepEqual(parseTags(null), []);
 });

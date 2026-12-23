@@ -147,3 +147,28 @@ export function buildHostUrl(host, port, defaultDomain = '') {
   }
   return `http://${target}:${port}`;
 }
+
+/**
+ * Parses a comma-separated string or array of tags into a deduplicated list.
+ */
+export function parseTags(raw) {
+  const items = Array.isArray(raw)
+    ? raw.map((t) => (typeof t === 'string' ? t : ''))
+    : typeof raw === 'string'
+      ? raw.split(',')
+      : [];
+
+  const seen = new Set();
+  const tags = [];
+
+  for (const item of items) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tags.push(trimmed);
+  }
+
+  return tags;
+}

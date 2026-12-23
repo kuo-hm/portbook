@@ -10,8 +10,8 @@
     } catch {}
   </script>
   <title>PortBook — Website &amp; Port Tracker</title>
-  <link rel="stylesheet" href="/styles.css?v=2">
-  <script type="module" src="/app.js?v=2"></script>
+  <link rel="stylesheet" href="/styles.css?v=3">
+  <script type="module" src="/app.js?v=3"></script>
 </head>
 <body>
   <section id="auth-view" class="auth-view" aria-labelledby="auth-title" hidden>
@@ -150,6 +150,10 @@
               <option value="manual">Saved Sites</option>
               <option value="docker">Docker</option>
             </select>
+            <label for="tag-filter" class="filter-label">Tag</label>
+            <select id="tag-filter">
+              <option value="all">All tags</option>
+            </select>
             <label for="status-filter" class="filter-label">Status</label>
             <select id="status-filter">
               <option value="all">All</option>
@@ -161,6 +165,14 @@
         </div>
 
         <div id="storage-banner" class="info-banner" hidden></div>
+
+        <div id="bulk-bar" class="bulk-bar" hidden>
+          <span id="selected-count" class="bulk-count">0 selected</span>
+          <div class="bulk-actions">
+            <button type="button" id="delete-selected-btn" class="btn btn-danger btn-sm" hidden>Delete Selected</button>
+            <button type="button" id="delete-all-btn" class="btn btn-ghost btn-sm">Delete All</button>
+          </div>
+        </div>
 
         <div id="empty-state" class="empty-state" hidden>
           <h2>No websites tracked yet</h2>
@@ -186,6 +198,9 @@
             <caption id="sites-table-caption" class="visually-hidden">Tracked websites and used ports</caption>
             <thead>
               <tr>
+                <th scope="col" class="select-col">
+                  <input type="checkbox" id="select-all-checkbox" class="row-checkbox" aria-label="Select all visible websites">
+                </th>
                 <th scope="col" data-type="text">
                   <button type="button" commandfor="sites-table" command="--sort" aria-description="Sortable">
                     Website <span class="sort-indicator" aria-hidden="true"></span>
@@ -313,6 +328,19 @@
           <div id="site-url-error" class="error-msg">
             <span role="img" aria-label="Error">!</span> Enter a valid URL starting with http:// or https://.
           </div>
+        </div>
+
+        <div class="field">
+          <label for="site-tags">Tags</label>
+          <span id="site-tags-hint" class="hint">Optional comma-separated custom tags (e.g. frontend, api, prod).</span>
+          <input
+            type="text"
+            id="site-tags"
+            name="tags"
+            aria-describedby="site-tags-hint"
+            placeholder="frontend, api, prod"
+          >
+          <div id="existing-tags-suggestions" class="tag-suggestions" hidden></div>
         </div>
 
         <div class="field">
