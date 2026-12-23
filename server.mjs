@@ -86,6 +86,7 @@ async function serveStatic(res, reqPath) {
     res.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': data.length,
+      'Cache-Control': 'no-cache',
     });
     res.end(data);
   } catch (err) {

@@ -58,6 +58,7 @@ let sites = [];
 let dockerContainers = [];
 let dockerState = { available: false, error: null };
 let defaultDomain = '';
+let editingHost = '';
 let urlAutoManaged = false;
 let usingLocalFallback = false;
 let basePort = loadSavedBasePort();
@@ -106,7 +107,6 @@ const sitePortInput = document.getElementById('site-port');
 const siteExtraPortsInput = document.getElementById('site-extra-ports');
 const siteUrlInput = document.getElementById('site-url');
 const siteStatusSelect = document.getElementById('site-status');
-const siteHostInput = document.getElementById('site-host');
 const siteNotesInput = document.getElementById('site-notes');
 const fillNextPortBtn = document.getElementById('fill-next-port-btn');
 const portConflictWarning = document.getElementById('port-conflict-warning');
@@ -582,13 +582,17 @@ function renderTable() {
     }
     nameTd.appendChild(nameRow);
 
-    if (site.url) {
+    const effectiveHost = site.host || defaultDomain;
+    const hostUrl = buildHostUrl(effectiveHost, site.port, defaultDomain);
+    const redirectUrl = site.url || hostUrl;
+
+    if (redirectUrl) {
       const link = document.createElement('a');
       link.className = 'site-url-link';
-      link.href = site.url;
+      link.href = redirectUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      link.textContent = site.url;
+      link.textContent = redirectUrl;
       nameTd.appendChild(link);
     }
 
@@ -638,8 +642,7 @@ function renderTable() {
 
     // Host cell
     const hostTd = document.createElement('td');
-    hostTd.dataset.value = site.host || '';
-    const hostUrl = buildHostUrl(site.host, site.port, defaultDomain);
+    hostTd.dataset.value = effectiveHost || '';
     if (hostUrl) {
       const hostLink = document.createElement('a');
       hostLink.className = 'host-link';
@@ -647,14 +650,14 @@ function renderTable() {
       hostLink.target = '_blank';
       hostLink.rel = 'noopener noreferrer';
       hostLink.title = hostUrl;
-      if (site.host.startsWith('docker') || /:\d+$/.test(site.host.trim())) {
-        hostLink.textContent = site.host;
+      if (effectiveHost.startsWith('docker') || /:\d+$/.test(effectiveHost.trim())) {
+        hostLink.textContent = effectiveHost;
       } else {
-        hostLink.textContent = `${site.host}:${site.port}`;
+        hostLink.textContent = `${effectiveHost}:${site.port}`;
       }
       hostTd.appendChild(hostLink);
     } else {
-      hostTd.textContent = site.host || '—';
+      hostTd.textContent = effectiveHost || '—';
     }
 
     // Actions cell
@@ -736,27 +739,15 @@ function updateConflictWarning() {
 
 function applyDefaultDomainAndUrl(prefillPort = null) {
   editingId = null;
+  editingHost = defaultDomain;
+  urlAutoManaged = false;
   resetFormValidation();
   siteDialogTitle.textContent = 'Add Website';
   const suggested = prefillPort ?? findNextAvailablePort(getCombinedEntries(), basePort);
   if (suggested !== null) {
     sitePortInput.value = String(suggested);
   }
-  if (defaultDomain) {
-    siteHostInput.value = defaultDomain;
-    urlAutoManaged = true;
-    if (suggested !== null) {
-      siteUrlInput.value = buildHostUrl(defaultDomain, suggested, defaultDomain) || '';
-    }
-  } else {
-    urlAutoManaged = false;
-  }
   updateConflictWarning();
-}
-
-function syncAutoUrl() {
-  if (editingId || !urlAutoManaged) return;
-  siteUrlInput.value = buildHostUrl(siteHostInput.value, sitePortInput.value, defaultDomain) || '';
 }
 
 function openAddDialog(prefillPort = null) {
@@ -766,15 +757,14 @@ function openAddDialog(prefillPort = null) {
 
 function openSaveFromDockerDialog(container) {
   editingId = null;
+  editingHost = defaultDomain || container.host || 'docker';
   urlAutoManaged = false;
   resetFormValidation();
   siteDialogTitle.textContent = 'Save Docker Container as Website';
   siteNameInput.value = container.name || '';
   sitePortInput.value = String(container.port ?? '');
   siteExtraPortsInput.value = Array.isArray(container.extraPorts) ? container.extraPorts.join(', ') : '';
-  const containerHost = defaultDomain || container.host || 'docker';
-  siteHostInput.value = containerHost;
-  siteUrlInput.value = buildHostUrl(containerHost, container.port, defaultDomain) || container.url || '';
+  siteUrlInput.value = '';
   siteStatusSelect.value = container.status || 'running';
   siteNotesInput.value = container.notes || '';
   updateConflictWarning();
@@ -783,6 +773,7 @@ function openSaveFromDockerDialog(container) {
 
 function openEditDialog(site) {
   editingId = site.id;
+  editingHost = site.host || defaultDomain;
   urlAutoManaged = false;
   resetFormValidation();
   siteDialogTitle.textContent = 'Edit Website';
@@ -791,7 +782,6 @@ function openEditDialog(site) {
   siteExtraPortsInput.value = Array.isArray(site.extraPorts) ? site.extraPorts.join(', ') : '';
   siteUrlInput.value = site.url || '';
   siteStatusSelect.value = site.status || 'running';
-  siteHostInput.value = site.host || '';
   siteNotesInput.value = site.notes || '';
   updateConflictWarning();
   siteDialog.showModal();
@@ -882,23 +872,11 @@ fillNextPortBtn.addEventListener('click', () => {
     sitePortInput.value = String(next);
     sitePortInput.setCustomValidity('');
     syncAria(sitePortInput);
-    syncAutoUrl();
     updateConflictWarning();
   }
 });
 
-sitePortInput.addEventListener('input', () => {
-  syncAutoUrl();
-  updateConflictWarning();
-});
-
-siteHostInput.addEventListener('input', () => {
-  syncAutoUrl();
-});
-
-siteUrlInput.addEventListener('input', () => {
-  urlAutoManaged = false;
-});
+sitePortInput.addEventListener('input', updateConflictWarning);
 siteExtraPortsInput.addEventListener('input', () => {
   const parsed = parseAdditionalPorts(siteExtraPortsInput.value);
   if (parsed.invalid.length > 0) {
@@ -941,7 +919,7 @@ siteForm.addEventListener('submit', async (event) => {
     extraPorts,
     url: siteUrlInput.value.trim(),
     status: siteStatusSelect.value,
-    host: siteHostInput.value.trim(),
+    host: editingId ? (editingHost || defaultDomain) : defaultDomain,
     notes: siteNotesInput.value.trim(),
   };
 

@@ -299,33 +299,19 @@
           </div>
         </div>
 
-        <div class="field-row">
-          <div class="field">
-            <label for="site-url">URL</label>
-            <span id="site-url-hint" class="hint">Optional link (include http:// or https://).</span>
-            <input
-              type="url"
-              id="site-url"
-              name="url"
-              aria-describedby="site-url-hint"
-              data-error="site-url-error"
-              placeholder="https://example.com"
-            >
-            <div id="site-url-error" class="error-msg">
-              <span role="img" aria-label="Error">!</span> Enter a valid URL starting with http:// or https://.
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="site-host">Host / Environment</label>
-            <span id="site-host-hint" class="hint">Server or machine name.</span>
-            <input
-              type="text"
-              id="site-host"
-              name="host"
-              aria-describedby="site-host-hint"
-              placeholder="localhost"
-            >
+        <div class="field">
+          <label for="site-url">URL</label>
+          <span id="site-url-hint" class="hint">Optional custom URL. Leave blank to auto-link using DEFAULT_DOMAIN + port.</span>
+          <input
+            type="url"
+            id="site-url"
+            name="url"
+            aria-describedby="site-url-hint"
+            data-error="site-url-error"
+            placeholder="https://example.com"
+          >
+          <div id="site-url-error" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Enter a valid URL starting with http:// or https://.
           </div>
         </div>
 
